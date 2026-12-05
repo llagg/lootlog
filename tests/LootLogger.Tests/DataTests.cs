@@ -227,6 +227,56 @@ public class CsvTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Export_RoundTripPreservesDeathAfterLastLoot(bool toBytes)
+    {
+        var lootTime = DateTime.UtcNow.AddMinutes(-10);
+        LootEntry[] entries =
+        [
+            new()
+            {
+                UtcTime = lootTime, LootedBy = "Looter", LootedFrom = "Victim",
+                ItemIndex = 1, UniqueName = "T4_MAIN_SWORD@1", Quantity = 1, UnitValue = 50_000
+            }
+        ];
+        KillEntry[] kills =
+        [
+            new() { UtcTime = lootTime.AddMinutes(-1), Died = "Looter", KilledBy = "Killer" },
+            new() { UtcTime = lootTime.AddMinutes(1), Died = "OtherPlayer", KilledBy = "Killer" },
+            new() { UtcTime = lootTime.AddMinutes(2), Died = "looter", KilledBy = "Killer" },
+            new() { UtcTime = DateTime.MaxValue, Died = "Looter", KilledBy = "Killer" }
+        ];
+
+        var file = Path.GetTempFileName();
+        try
+        {
+            if (toBytes)
+            {
+                File.WriteAllBytes(file, LootCsv.ToBytes(entries, kills));
+            }
+            else
+            {
+                LootCsv.Write(file, entries, kills);
+            }
+
+            var read = LootCsv.Read(file, Items);
+            Assert.True(read.IsValid);
+            Assert.Single(read.Loot);
+            var death = Assert.Single(read.Kills);
+            Assert.Equal(lootTime.AddMinutes(2), death.UtcTime);
+
+            var comparison = Assert.Single(LootComparator.Compare(read.Loot, [], read.Kills));
+            Assert.Equal(LootStatus.DiedWithLoot, Assert.Single(comparison.Items).Status);
+            Assert.Equal(0, comparison.NotDepositedValue);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
     [Fact]
     public void NotALootLog_IsRejected()
     {

@@ -47,28 +47,54 @@ public static class LootCsv
     }
 
     /// <summary>Журнал в виде байтов (UTF-8 с BOM, чтобы Excel правильно открыл кириллицу).</summary>
-    public static byte[] ToBytes(IEnumerable<LootEntry> entries)
+    public static byte[] ToBytes(IEnumerable<LootEntry> entries, IEnumerable<KillEntry>? kills = null)
     {
         using var memory = new MemoryStream();
         using (var writer = new StreamWriter(memory, new UTF8Encoding(true), 65536, leaveOpen: true))
         {
-            writer.WriteLine(Header);
-            foreach (var entry in entries)
-            {
-                writer.WriteLine(Format(entry));
-            }
+            WriteRows(writer, entries, kills);
         }
 
         return memory.ToArray();
     }
 
-    public static void Write(string path, IEnumerable<LootEntry> entries)
+    public static void Write(string path, IEnumerable<LootEntry> entries, IEnumerable<KillEntry>? kills = null)
     {
         using var writer = new StreamWriter(path, false, new UTF8Encoding(true));
+        WriteRows(writer, entries, kills);
+    }
+
+    private static void WriteRows(TextWriter writer, IEnumerable<LootEntry> entries, IEnumerable<KillEntry>? kills)
+    {
         writer.WriteLine(Header);
-        foreach (var entry in entries)
+        if (kills == null)
         {
-            writer.WriteLine(Format(entry));
+            foreach (var entry in entries)
+            {
+                writer.WriteLine(Format(entry));
+            }
+
+            return;
+        }
+
+        var exportUtc = DateTime.UtcNow;
+        var loot = entries.ToList();
+        var firstLootByPlayer = loot
+            .GroupBy(entry => entry.LootedBy, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.Min(entry => entry.UtcTime), StringComparer.OrdinalIgnoreCase);
+
+        // Смерть после последнего подбора тоже нужна при повторной сверке.
+        var relevantKills = kills.Where(kill =>
+            kill.UtcTime <= exportUtc
+            && firstLootByPlayer.TryGetValue(kill.Died, out var firstLootUtc)
+            && kill.UtcTime >= firstLootUtc);
+
+        var rows = loot.Select(entry => (entry.UtcTime, Line: Format(entry)))
+            .Concat(relevantKills.Select(kill => (kill.UtcTime, Line: Format(kill))))
+            .OrderBy(row => row.UtcTime);
+        foreach (var row in rows)
+        {
+            writer.WriteLine(row.Line);
         }
     }
 
