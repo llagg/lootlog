@@ -640,6 +640,14 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
+    private List<KillEntry> SnapshotKills()
+    {
+        lock (_kills)
+        {
+            return _kills.ToList();
+        }
+    }
+
     private async Task StartCaptureAsync()
     {
         var engine = _engine;
@@ -823,7 +831,7 @@ public sealed class MainViewModel : ObservableObject
         System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         try
         {
-            var bytes = LootCsv.ToBytes(visible);
+            var bytes = LootCsv.ToBytes(visible, SnapshotKills());
             var fileName = $"loot_{visible[0].LocalTime:yyyy-MM-dd_HH-mm}.csv";
             var player = _engine?.Tracker.LocalPlayerName;
             var message = Loc.F("DiscordMessage", visible.Count, visible.Sum(x => x.TotalValue),
@@ -894,7 +902,7 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             var visible = Entries.Where(e => IsVisible(e, applySearch: true)).OrderBy(e => e.UtcTime).ToList();
-            LootCsv.Write(dialog.FileName, visible);
+            LootCsv.Write(dialog.FileName, visible, SnapshotKills());
             MessageBox.Show(Application.Current.MainWindow, Loc.F("Exported", visible.Count), Loc.T("ExportTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex)
@@ -1263,11 +1271,7 @@ public sealed class MainViewModel : ObservableObject
                 .Where(e => !string.IsNullOrEmpty(e.LootedByGuild))
                 .GroupBy(e => e.LootedBy, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First().LootedByGuild, StringComparer.OrdinalIgnoreCase);
-            List<KillEntry> kills;
-            lock (_kills)
-            {
-                kills = _kills.ToList();
-            }
+            var kills = SnapshotKills();
 
             var (parse, results) = await Task.Run(() =>
             {
